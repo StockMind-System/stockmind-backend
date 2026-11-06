@@ -6,6 +6,11 @@ using MongoDB.Driver;
 using StockMind.Forecasting.Application;
 using StockMind.Forecasting.Domain.Entities;
 using StockMind.Infrastructure.Persistence;
+using StockMind.Application.Common;
+using MongoDB.Bson;
+using System.Text.RegularExpressions;
+using StockMind.Catalog.Domain.Entities;
+using StockMind.Sales.Domain.Entities;
 
 namespace StockMind.Forecasting.Infrastructure.Adapters;
 
@@ -35,11 +40,57 @@ internal sealed class AnalyticsClient(HttpClient httpClient) : IAnalyticsClient
     }
 }
 
+internal sealed class ForecastHistoryReader(IMongoDatabase database) : IForecastHistoryReader
+{
+    public async Task<ForecastHistory?> GetAsync(string productId, CancellationToken ct = default)
+    {
+        var product = await database.GetCollection<Product>("productos")
+            .Find(item => item.Id == productId && item.Activo).FirstOrDefaultAsync(ct);
+        if (product is null) return null;
+        var cutoff = DateTime.UtcNow.Date;
+        var start = cutoff.AddDays(-7 * 51);
+        var sales = await database.GetCollection<Sale>("ventas")
+            .Find(sale => sale.FechaUtc >= start).ToListAsync(ct);
+        var demandByWeek = sales.SelectMany(sale => sale.Detalles
+                .Where(detail => detail.ProductoId == productId)
+                .Select(detail => new { sale.FechaUtc, detail.Cantidad }))
+            .GroupBy(item => StartOfWeek(item.FechaUtc))
+            .ToDictionary(group => group.Key, group => (double)group.Sum(item => item.Cantidad));
+        var currentWeek = StartOfWeek(cutoff);
+        var weeks = Enumerable.Range(0, 52)
+            .Select(offset => currentWeek.AddDays(-7 * (51 - offset)))
+            .Select(week => new WeeklyDemandInput(
+                DateOnly.FromDateTime(week), demandByWeek.GetValueOrDefault(week)))
+            .ToArray();
+        return new ForecastHistory(product.Sku, weeks);
+    }
+
+    private static DateTime StartOfWeek(DateTime value)
+    {
+        var difference = (7 + (value.DayOfWeek - DayOfWeek.Monday)) % 7;
+        return value.Date.AddDays(-difference);
+    }
+}
+
 internal sealed class ForecastRepository(IMongoDatabase database) : IForecastRepository
 {
     private IMongoCollection<Forecast> Collection => database.GetCollection<Forecast>("predicciones");
-    public async Task<IReadOnlyCollection<Forecast>> ListAsync(CancellationToken ct = default) =>
-        await Collection.Find(Builders<Forecast>.Filter.Empty).ToListAsync(ct);
+    public async Task<PageData<Forecast>> ListAsync(int skip, int take, string? search, CancellationToken ct = default)
+    {
+        var filter = Builders<Forecast>.Filter.Empty;
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var regex = new BsonRegularExpression(Regex.Escape(search), "i");
+            filter = Builders<Forecast>.Filter.Or(
+                Builders<Forecast>.Filter.Regex(x => x.Sku, regex),
+                Builders<Forecast>.Filter.Regex(x => x.Method, regex),
+                Builders<Forecast>.Filter.Regex(x => x.Status, regex));
+        }
+        var itemsTask = Collection.Find(filter).SortByDescending(x => x.FechaUtc).Skip(skip).Limit(take).ToListAsync(ct);
+        var totalTask = Collection.CountDocumentsAsync(filter, cancellationToken: ct);
+        await Task.WhenAll(itemsTask, totalTask);
+        return new PageData<Forecast>(itemsTask.Result, totalTask.Result);
+    }
     public Task CreateAsync(Forecast forecast, CancellationToken ct = default) =>
         Collection.InsertOneAsync(forecast, cancellationToken: ct);
 }
@@ -47,8 +98,19 @@ internal sealed class ForecastRepository(IMongoDatabase database) : IForecastRep
 internal sealed class EvaluationRepository(IMongoDatabase database) : IEvaluationRepository
 {
     private IMongoCollection<ModelEvaluation> Collection => database.GetCollection<ModelEvaluation>("evaluaciones_modelo");
-    public async Task<IReadOnlyCollection<ModelEvaluation>> ListAsync(CancellationToken ct = default) =>
-        await Collection.Find(Builders<ModelEvaluation>.Filter.Empty).ToListAsync(ct);
+    public async Task<PageData<ModelEvaluation>> ListAsync(int skip, int take, string? search, CancellationToken ct = default)
+    {
+        var filter = Builders<ModelEvaluation>.Filter.Empty;
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var regex = new BsonRegularExpression(Regex.Escape(search), "i");
+            filter = Builders<ModelEvaluation>.Filter.Regex(x => x.Modelo, regex);
+        }
+        var itemsTask = Collection.Find(filter).SortByDescending(x => x.FechaUtc).Skip(skip).Limit(take).ToListAsync(ct);
+        var totalTask = Collection.CountDocumentsAsync(filter, cancellationToken: ct);
+        await Task.WhenAll(itemsTask, totalTask);
+        return new PageData<ModelEvaluation>(itemsTask.Result, totalTask.Result);
+    }
     public Task CreateAsync(ModelEvaluation evaluation, CancellationToken ct = default) =>
         Collection.InsertOneAsync(evaluation, cancellationToken: ct);
 }
@@ -66,6 +128,7 @@ public static class DependencyInjection
         });
         services.AddScoped<IForecastRepository, ForecastRepository>();
         services.AddScoped<IEvaluationRepository, EvaluationRepository>();
+        services.AddScoped<IForecastHistoryReader, ForecastHistoryReader>();
         return services;
     }
 }

@@ -16,6 +16,7 @@ using StockMind.Reporting.Application;
 using StockMind.Reporting.Infrastructure.Persistence;
 using StockMind.Sales.Application;
 using StockMind.Sales.Infrastructure.Persistence;
+using StockMind.Purchasing.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -36,6 +37,7 @@ builder.Services
     .AddCatalogInfrastructure()
     .AddInventoryInfrastructure()
     .AddSalesInfrastructure()
+    .AddPurchasingInfrastructure()
     .AddForecastingInfrastructure(builder.Configuration)
     .AddAlertsInfrastructure()
     .AddReportingInfrastructure();

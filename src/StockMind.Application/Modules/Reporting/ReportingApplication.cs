@@ -10,13 +10,20 @@ public interface IReportUseCases
 {
     Task<ReportSummaryResponse> GetSummaryAsync(CancellationToken cancellationToken = default);
 }
-public sealed record ReportSummaryResponse(long Products, long Sales, decimal Revenue);
+public sealed record ReportSummaryResponse(
+    long Products, long Sales, decimal Revenue, long Stockouts,
+    long ExcessUnits, double? ForecastAccuracy, double? PlanningMinutes,
+    string? PlanningReason, DateTime? PeriodStartUtc, DateTime? PeriodEndUtc);
 public sealed class ReportUseCases(IReportReader reader) : IReportUseCases
 {
     public async Task<ReportSummaryResponse> GetSummaryAsync(CancellationToken ct = default)
     {
         var summary = await reader.GetSummaryAsync(ct);
-        return new ReportSummaryResponse(summary.Productos, summary.Ventas, summary.Ingresos);
+        return new ReportSummaryResponse(
+            summary.Productos, summary.Ventas, summary.Ingresos, summary.Quiebres,
+            summary.UnidadesExcedentes, summary.ExactitudPronostico,
+            summary.MinutosPlanificacion, summary.PlanningReason,
+            summary.PeriodStartUtc, summary.PeriodEndUtc);
     }
 }
 

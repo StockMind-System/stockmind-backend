@@ -1,4 +1,5 @@
 using StockMind.Inventory.Domain.Entities;
+using StockMind.Application.Common;
 
 namespace StockMind.Inventory.Application;
 
@@ -10,21 +11,26 @@ public sealed record InventoryMovementResponse(
 
 public interface IInventoryRepository
 {
-    Task<IReadOnlyCollection<InventoryMovement>> ListAsync(CancellationToken cancellationToken = default);
+    Task<PageData<InventoryMovement>> ListAsync(int skip, int take, CancellationToken cancellationToken = default);
     Task CreateAsync(InventoryMovement movement, CancellationToken cancellationToken = default);
 }
 
 public interface IInventoryUseCases
 {
-    Task<IReadOnlyCollection<InventoryMovementResponse>> ListAsync(CancellationToken cancellationToken = default);
+    Task<PagedResponse<InventoryMovementResponse>> ListAsync(int page = 1, int pageSize = 10, CancellationToken cancellationToken = default);
     Task RegisterAsync(RegisterInventoryMovementRequest request, CancellationToken cancellationToken = default);
 }
 
 public sealed class InventoryUseCases(IInventoryRepository repository) : IInventoryUseCases
 {
-    public async Task<IReadOnlyCollection<InventoryMovementResponse>> ListAsync(CancellationToken ct = default) =>
-        (await repository.ListAsync(ct)).Select(x => new InventoryMovementResponse(
+    public async Task<PagedResponse<InventoryMovementResponse>> ListAsync(int page = 1, int pageSize = 10, CancellationToken ct = default)
+    {
+        var normalized = Pagination.Normalize(page, pageSize);
+        var data = await repository.ListAsync(normalized.Skip, normalized.PageSize, ct);
+        var items = data.Items.Select(x => new InventoryMovementResponse(
             x.Id, x.ProductoId, x.Tipo.ToString(), x.Cantidad, x.Motivo, x.FechaUtc)).ToArray();
+        return Pagination.Create(items, normalized.Page, normalized.PageSize, data.TotalItems);
+    }
 
     public Task RegisterAsync(RegisterInventoryMovementRequest request, CancellationToken ct = default) =>
         repository.CreateAsync(

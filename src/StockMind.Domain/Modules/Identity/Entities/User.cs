@@ -5,9 +5,12 @@ public sealed class User
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Nombre { get; set; } = string.Empty;
     public string Email { get; set; } = string.Empty;
+    public string Dni { get; set; } = string.Empty;
     public string PasswordHash { get; set; } = string.Empty;
     public string Rol { get; set; } = "Usuario";
     public bool Activo { get; set; } = true;
+    public List<string> GrantedActionIds { get; set; } = [];
+    public List<string> DeniedActionIds { get; set; } = [];
 }
 
 public readonly record struct Email

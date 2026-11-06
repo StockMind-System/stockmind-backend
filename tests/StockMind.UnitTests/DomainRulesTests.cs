@@ -17,6 +17,34 @@ public sealed class DomainRulesTests
             Product.Create("SKU-02", "Producto", null, 10m, -1, 1));
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void Product_RequiresPositiveMinimumStock(int minimumStock)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            Product.Create("SKU-03", "Producto", null, 10m, 0, minimumStock));
+    }
+
+    [Fact]
+    public void ProductSku_UsesCategoryAndProductPrefixesWithRandomNumber()
+    {
+        var sku = ProductSku.Generate("Martillo de una", "cat-herramientas");
+
+        Assert.Matches("^HE-MAR-[0-9]{3}$", sku);
+    }
+
+    [Fact]
+    public void ProductSku_KeepsValidRealtimeSuggestion()
+    {
+        var sku = ProductSku.UseSuggestedOrGenerate(
+            "he-mar-482",
+            "Martillo de una",
+            "cat-herramientas");
+
+        Assert.Equal("HE-MAR-482", sku);
+    }
+
     [Fact]
     public void InventoryMovement_RequiresPositiveQuantity()
     {

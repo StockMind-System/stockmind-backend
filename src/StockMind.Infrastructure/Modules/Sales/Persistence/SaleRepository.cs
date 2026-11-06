@@ -5,6 +5,7 @@ using StockMind.Infrastructure.Persistence;
 using StockMind.Inventory.Domain.Entities;
 using StockMind.Sales.Application;
 using StockMind.Sales.Domain.Entities;
+using StockMind.Application.Common;
 
 namespace StockMind.Sales.Infrastructure.Persistence;
 
@@ -15,8 +16,14 @@ internal sealed class SaleRepository(IMongoDatabase database) : ISaleRepository
     private IMongoCollection<InventoryMovement> Movements =>
         database.GetCollection<InventoryMovement>("movimientos_inventario");
 
-    public async Task<IReadOnlyCollection<Sale>> ListAsync(CancellationToken ct = default) =>
-        await Sales.Find(Builders<Sale>.Filter.Empty).ToListAsync(ct);
+    public async Task<PageData<Sale>> ListAsync(int skip, int take, CancellationToken ct = default)
+    {
+        var filter = Builders<Sale>.Filter.Empty;
+        var itemsTask = Sales.Find(filter).SortByDescending(x => x.FechaUtc).Skip(skip).Limit(take).ToListAsync(ct);
+        var totalTask = Sales.CountDocumentsAsync(filter, cancellationToken: ct);
+        await Task.WhenAll(itemsTask, totalTask);
+        return new PageData<Sale>(itemsTask.Result, totalTask.Result);
+    }
 
     public async Task CreateAsync(Sale sale, CancellationToken ct = default)
     {

@@ -14,6 +14,7 @@ negocio:
 - `Catalog`: productos y categorias.
 - `Inventory`: movimientos de inventario.
 - `Sales`: ventas y detalles.
+- `Purchasing`: solicitudes de compra, aprobacion/rechazo y recepcion.
 - `Forecasting`: predicciones, evaluaciones y puerto hacia analytics.
 - `Alerts`: calculo de alertas de reposicion.
 - `Reporting`: consultas consolidadas.
@@ -45,6 +46,10 @@ conectarse con `mongodb://127.0.0.1:27017/stockmind?directConnection=true`.
   interpreta la cantidad como el nuevo saldo absoluto. Las ventas descuentan
   stock con una actualizacion condicionada y usan el precio vigente del
   producto en el backend.
+- Aprobar una compra no modifica existencias. Solo la recepcion confirmada
+  incrementa el stock y registra sus movimientos de entrada.
+- Reposicion calcula ABC por ingresos, stock de seguridad y ROP con demanda
+  semanal, y EOQ solo cuando existen sus tres insumos economicos.
 - El modulo `Forecasting` traduce el contrato HTTP publico en camelCase al
   contrato snake_case del servicio Python; los detalles de transporte no se
   filtran hacia el frontend.
@@ -68,6 +73,21 @@ puede sobrescribir con variables de entorno usando doble guion bajo, por ejemplo
 `MongoDb__ConnectionString`, `Analytics__BaseUrl` y
 `Cors__AllowedOrigins__0`. El origen de desarrollo permitido es
 `http://localhost:4200`.
+
+## Sesiones y auditoria
+
+- Cada JWT expira en 30 minutos. La actividad comunicada por el frontend rota
+  el JWT y renueva la ventana de inactividad, sin extender el limite absoluto
+  de 12 horas de la sesion.
+- `POST /api/auth/activity` permite que el frontend comunique actividad del
+  usuario y `POST /api/auth/logout` registra el cierre voluntario o por
+  inactividad.
+- `sesiones_autenticacion` conserva la sesion activa y solo una huella SHA-256
+  del JWT. `auditoria_autenticacion` conserva los eventos de login, emision y
+  cierre con su motivo; no se almacenan JWT ni contrasenas en claro.
+- El mantenimiento cierra sesiones vencidas cada minuto y limpia los
+  registros efimeros de tokens cada 24 horas. La auditoria no se elimina con
+  esa limpieza.
 
 ## Base de datos de desarrollo
 
@@ -95,6 +115,15 @@ La contrasena inicial es `StockMind-123`. En Docker puede reemplazarse con
 `SeedData__DefaultPassword`. El sembrado no elimina ni reemplaza datos
 operacionales existentes.
 
+El catálogo del sidebar se administra en las colecciones `modulos`,
+`submodulos`, `vistas` y `acciones`. La ruta vive en `vistas`, mientras que
+`modulos` y `submodulos` definen la jerarquía y el orden. Este catálogo se
+inicializa cuando las colecciones están vacías incluso si la semilla sintética
+está desactivada. `GET /api/navigation/sidebar` devuelve únicamente las vistas
+y acciones autorizadas para los roles del JWT. `GET /api/usuarios` está
+restringido a `ADMIN` y pagina en MongoDB mediante `page`, `pageSize` y
+`search`; nunca expone `PasswordHash`.
+
 ## Pruebas
 
 ```powershell
@@ -108,7 +137,8 @@ docker compose up --build
 ```
 
 Este comando levanta solamente la API. MongoDB debe estar instalado y activo
-en Windows en el puerto `27017`.
+en Windows en el puerto `27017`. Analytics se inicia desde su repositorio en el
+puerto `8000`; la API alcanza ambos servicios mediante `host.docker.internal`.
 
 Antes de desplegar, reemplaza la clave JWT de desarrollo. El inicio de sesion
 consulta la coleccion `usuarios`; las cuentas deben almacenarse con una

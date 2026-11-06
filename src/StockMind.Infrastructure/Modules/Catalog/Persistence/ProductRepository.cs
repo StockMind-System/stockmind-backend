@@ -3,6 +3,9 @@ using MongoDB.Driver;
 using StockMind.Catalog.Application;
 using StockMind.Catalog.Domain.Entities;
 using StockMind.Infrastructure.Persistence;
+using StockMind.Application.Common;
+using MongoDB.Bson;
+using System.Text.RegularExpressions;
 
 namespace StockMind.Catalog.Infrastructure.Persistence;
 
@@ -10,12 +13,41 @@ internal sealed class ProductRepository(IMongoDatabase database) : IProductRepos
 {
     private IMongoCollection<Product> Products => database.GetCollection<Product>("productos");
 
-    public async Task<IReadOnlyCollection<Product>> ListAsync(CancellationToken ct = default) =>
-        await Products.Find(x => x.Activo).ToListAsync(ct);
+    public async Task<PageData<Product>> ListAsync(int skip, int take, string? search, CancellationToken ct = default)
+    {
+        var filter = Builders<Product>.Filter.Eq(x => x.Activo, true);
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var regex = new BsonRegularExpression(Regex.Escape(search), "i");
+            filter &= Builders<Product>.Filter.Or(
+                Builders<Product>.Filter.Regex(x => x.Sku, regex),
+                Builders<Product>.Filter.Regex(x => x.Nombre, regex));
+        }
+        var itemsTask = Products.Find(filter)
+            .SortByDescending(x => x.CreatedAtUtc)
+            .ThenBy(x => x.Nombre)
+            .Skip(skip)
+            .Limit(take)
+            .ToListAsync(ct);
+        var totalTask = Products.CountDocumentsAsync(filter, cancellationToken: ct);
+        await Task.WhenAll(itemsTask, totalTask);
+        return new PageData<Product>(itemsTask.Result, totalTask.Result);
+    }
     public async Task<Product?> GetAsync(string id, CancellationToken ct = default) =>
         await Products.Find(x => x.Id == id && x.Activo).FirstOrDefaultAsync(ct);
-    public Task CreateAsync(Product product, CancellationToken ct = default) =>
-        Products.InsertOneAsync(product, cancellationToken: ct);
+    public async Task<bool> TryCreateAsync(Product product, CancellationToken ct = default)
+    {
+        try
+        {
+            await Products.InsertOneAsync(product, cancellationToken: ct);
+            return true;
+        }
+        catch (MongoWriteException exception)
+            when (exception.WriteError?.Category == ServerErrorCategory.DuplicateKey)
+        {
+            return false;
+        }
+    }
     public Task DeleteAsync(string id, CancellationToken ct = default) =>
         Products.UpdateOneAsync(
             x => x.Id == id && x.Activo,

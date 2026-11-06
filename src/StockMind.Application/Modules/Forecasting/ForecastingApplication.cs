@@ -1,8 +1,11 @@
 using StockMind.Forecasting.Domain.Entities;
+using StockMind.Application.Common;
+using StockMind.SharedKernel.Exceptions;
 
 namespace StockMind.Forecasting.Application;
 
 public sealed record WeeklyDemandInput(DateOnly WeekStart, double Demand);
+public sealed record ForecastHistory(string Sku, IReadOnlyCollection<WeeklyDemandInput> Weeks);
 public sealed record CreateForecastRequest(
     string Sku, string ModelName, int HorizonWeeks, string Unit,
     IReadOnlyCollection<WeeklyDemandInput> History);
@@ -41,29 +44,41 @@ public interface IAnalyticsClient
 }
 public interface IForecastRepository
 {
-    Task<IReadOnlyCollection<Forecast>> ListAsync(CancellationToken cancellationToken = default);
+    Task<PageData<Forecast>> ListAsync(int skip, int take, string? search, CancellationToken cancellationToken = default);
     Task CreateAsync(Forecast forecast, CancellationToken cancellationToken = default);
+}
+public interface IForecastHistoryReader
+{
+    Task<ForecastHistory?> GetAsync(string productId, CancellationToken cancellationToken = default);
 }
 public interface IEvaluationRepository
 {
-    Task<IReadOnlyCollection<ModelEvaluation>> ListAsync(CancellationToken cancellationToken = default);
+    Task<PageData<ModelEvaluation>> ListAsync(int skip, int take, string? search, CancellationToken cancellationToken = default);
     Task CreateAsync(ModelEvaluation evaluation, CancellationToken cancellationToken = default);
 }
 public interface IForecastUseCases
 {
-    Task<IReadOnlyCollection<ForecastResponse>> ListAsync(CancellationToken cancellationToken = default);
+    Task<PagedResponse<ForecastResponse>> ListAsync(int page = 1, int pageSize = 10, string? search = null, CancellationToken cancellationToken = default);
     Task<ForecastResponse> CreateAsync(CreateForecastRequest request, CancellationToken cancellationToken = default);
+    Task<ForecastResponse> GenerateAsync(string productId, CancellationToken cancellationToken = default);
 }
 public interface IEvaluationUseCases
 {
-    Task<IReadOnlyCollection<ModelEvaluationResponse>> ListAsync(CancellationToken cancellationToken = default);
+    Task<PagedResponse<ModelEvaluationResponse>> ListAsync(int page = 1, int pageSize = 10, string? search = null, CancellationToken cancellationToken = default);
     Task<ModelEvaluationResponse> CreateAsync(EvaluateModelRequest request, CancellationToken cancellationToken = default);
 }
 
-public sealed class ForecastUseCases(IAnalyticsClient client, IForecastRepository repository) : IForecastUseCases
+public sealed class ForecastUseCases(
+    IAnalyticsClient client,
+    IForecastRepository repository,
+    IForecastHistoryReader historyReader) : IForecastUseCases
 {
-    public async Task<IReadOnlyCollection<ForecastResponse>> ListAsync(CancellationToken ct = default) =>
-        (await repository.ListAsync(ct)).Select(ToResponse).ToArray();
+    public async Task<PagedResponse<ForecastResponse>> ListAsync(int page = 1, int pageSize = 10, string? search = null, CancellationToken ct = default)
+    {
+        var normalized = Pagination.Normalize(page, pageSize, search);
+        var data = await repository.ListAsync(normalized.Skip, normalized.PageSize, normalized.Search, ct);
+        return Pagination.Create(data.Items.Select(ToResponse).ToArray(), normalized.Page, normalized.PageSize, data.TotalItems);
+    }
     public async Task<ForecastResponse> CreateAsync(CreateForecastRequest request, CancellationToken ct = default)
     {
         if (request.History is null || request.History.Count == 0)
@@ -93,6 +108,14 @@ public sealed class ForecastUseCases(IAnalyticsClient client, IForecastRepositor
         return ToResponse(forecast);
     }
 
+    public async Task<ForecastResponse> GenerateAsync(string productId, CancellationToken ct = default)
+    {
+        var history = await historyReader.GetAsync(productId, ct)
+            ?? throw new NotFoundException("Producto no encontrado.");
+        return await CreateAsync(new CreateForecastRequest(
+            history.Sku, "demand_model", 4, "units", history.Weeks), ct);
+    }
+
     private static ForecastResponse ToResponse(Forecast value) => new(
         value.Id, value.Sku, value.CutoffDate, value.HorizonWeeks, value.Unit,
         value.Method, value.ModelVersion, value.DatasetVersion, value.Status,
@@ -102,8 +125,12 @@ public sealed class ForecastUseCases(IAnalyticsClient client, IForecastRepositor
 
 public sealed class EvaluationUseCases(IAnalyticsClient client, IEvaluationRepository repository) : IEvaluationUseCases
 {
-    public async Task<IReadOnlyCollection<ModelEvaluationResponse>> ListAsync(CancellationToken ct = default) =>
-        (await repository.ListAsync(ct)).Select(ToResponse).ToArray();
+    public async Task<PagedResponse<ModelEvaluationResponse>> ListAsync(int page = 1, int pageSize = 10, string? search = null, CancellationToken ct = default)
+    {
+        var normalized = Pagination.Normalize(page, pageSize, search);
+        var data = await repository.ListAsync(normalized.Skip, normalized.PageSize, normalized.Search, ct);
+        return Pagination.Create(data.Items.Select(ToResponse).ToArray(), normalized.Page, normalized.PageSize, data.TotalItems);
+    }
     public async Task<ModelEvaluationResponse> CreateAsync(EvaluateModelRequest request, CancellationToken ct = default)
     {
         if (request.YTrue is null || request.YPred is null ||

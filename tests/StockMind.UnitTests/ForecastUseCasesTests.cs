@@ -1,5 +1,6 @@
 using StockMind.Forecasting.Application;
 using StockMind.Forecasting.Domain.Entities;
+using StockMind.Application.Common;
 using Xunit;
 
 namespace StockMind.UnitTests;
@@ -10,7 +11,8 @@ public sealed class ForecastUseCasesTests
     public async Task Create_PreservesAnalyticsTraceability()
     {
         var repository = new InMemoryForecastRepository();
-        var useCases = new ForecastUseCases(new StubAnalyticsClient(), repository);
+        var useCases = new ForecastUseCases(
+            new StubAnalyticsClient(), repository, new StubForecastHistoryReader());
         var request = new CreateForecastRequest(
             "SKU-001", "sku_001", 4, "units",
             [new WeeklyDemandInput(new DateOnly(2026, 9, 28), 10)]);
@@ -44,12 +46,20 @@ public sealed class ForecastUseCasesTests
     private sealed class InMemoryForecastRepository : IForecastRepository
     {
         public List<Forecast> Items { get; } = [];
-        public Task<IReadOnlyCollection<Forecast>> ListAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyCollection<Forecast>>(Items);
+        public Task<PageData<Forecast>> ListAsync(int skip, int take, string? search, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new PageData<Forecast>(Items.Skip(skip).Take(take).ToArray(), Items.Count));
         public Task CreateAsync(Forecast forecast, CancellationToken cancellationToken = default)
         {
             Items.Add(forecast);
             return Task.CompletedTask;
         }
+    }
+
+    private sealed class StubForecastHistoryReader : IForecastHistoryReader
+    {
+        public Task<ForecastHistory?> GetAsync(string productId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<ForecastHistory?>(new ForecastHistory(
+                "SKU-001",
+                [new WeeklyDemandInput(new DateOnly(2026, 9, 28), 10)]));
     }
 }

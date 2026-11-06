@@ -15,5 +15,11 @@ services:
       Jwt__Key: ${JWT_KEY:-development-key-change-this-1234567890}
       Jwt__Issuer: StockMind
       Jwt__Audience: StockMind.Client
+      Jwt__TokenExpirationMinutes: ${JWT_TOKEN_EXPIRATION_MINUTES:-30}
+      Jwt__InactivityMinutes: ${JWT_INACTIVITY_MINUTES:-30}
+      Jwt__InactivityWarningMinutes: ${JWT_INACTIVITY_WARNING_MINUTES:-2}
+      Jwt__AbsoluteExpirationHours: ${JWT_ABSOLUTE_EXPIRATION_HOURS:-12}
+      Jwt__ExpirationSweepMinutes: ${JWT_EXPIRATION_SWEEP_MINUTES:-1}
+      Jwt__TokenCleanupHours: ${JWT_TOKEN_CLEANUP_HOURS:-24}
     extra_hosts:
       - "host.docker.internal:host-gateway"

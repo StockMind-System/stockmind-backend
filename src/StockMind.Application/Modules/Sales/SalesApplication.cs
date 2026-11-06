@@ -1,4 +1,5 @@
 using StockMind.Sales.Domain.Entities;
+using StockMind.Application.Common;
 
 namespace StockMind.Sales.Application;
 
@@ -9,20 +10,24 @@ public sealed record SaleResponse(string Id, DateTime CreatedAtUtc, IReadOnlyCol
 
 public interface ISaleRepository
 {
-    Task<IReadOnlyCollection<Sale>> ListAsync(CancellationToken cancellationToken = default);
+    Task<PageData<Sale>> ListAsync(int skip, int take, CancellationToken cancellationToken = default);
     Task CreateAsync(Sale sale, CancellationToken cancellationToken = default);
 }
 
 public interface ISaleUseCases
 {
-    Task<IReadOnlyCollection<SaleResponse>> ListAsync(CancellationToken cancellationToken = default);
+    Task<PagedResponse<SaleResponse>> ListAsync(int page = 1, int pageSize = 10, CancellationToken cancellationToken = default);
     Task<SaleResponse> CreateAsync(CreateSaleRequest request, CancellationToken cancellationToken = default);
 }
 
 public sealed class SaleUseCases(ISaleRepository repository) : ISaleUseCases
 {
-    public async Task<IReadOnlyCollection<SaleResponse>> ListAsync(CancellationToken ct = default) =>
-        (await repository.ListAsync(ct)).Select(ToResponse).ToArray();
+    public async Task<PagedResponse<SaleResponse>> ListAsync(int page = 1, int pageSize = 10, CancellationToken ct = default)
+    {
+        var normalized = Pagination.Normalize(page, pageSize);
+        var data = await repository.ListAsync(normalized.Skip, normalized.PageSize, ct);
+        return Pagination.Create(data.Items.Select(ToResponse).ToArray(), normalized.Page, normalized.PageSize, data.TotalItems);
+    }
 
     public async Task<SaleResponse> CreateAsync(CreateSaleRequest request, CancellationToken ct = default)
     {
