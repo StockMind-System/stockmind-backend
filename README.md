@@ -126,6 +126,48 @@ restringido a `ADMIN` y pagina en MongoDB mediante `page`, `pageSize` y
 
 ## Pruebas
 
+### Reintentos y auditoria de inventario
+
+`POST /api/ventas` y `POST /api/inventario` requieren la cabecera
+`Idempotency-Key` (1 a 128 caracteres, sin caracteres de control). El cliente
+genera una clave para cada intencion y conserva la misma clave y cuerpo hasta
+recibir confirmacion. Una clave ausente devuelve 400. El ambito incluye tipo
+de operacion y usuario del JWT; no se acepta un responsable enviado por el cliente.
+
+La coleccion `operaciones_idempotentes` utiliza su indice unico `_id` para
+reservar la operacion antes de modificar stock. Al repetir una venta completada
+devuelve el mismo ID, fecha, detalles y precios originales sin descontar otra
+vez, incluso si el stock ya se agoto o cambio el precio del catalogo. Un cuerpo
+distinto con la misma clave devuelve 409. Las solicitudes simultaneas con la
+misma clave reciben el resultado completado o 409 mientras se procesa.
+`createdAtUtc` se devuelve en UTC con precision de milisegundos tanto al crear
+como al recuperar y listar ventas, conservando la precision persistida en BSON.
+
+El ajuste exige motivo y conserva `createdBy`, `previousStock`, `newStock`,
+`createdAtUtc` y `status` en `GET /api/inventario`. Se escribe la intencion de
+auditoria antes de modificar el saldo mediante comparacion del saldo anterior.
+Si otra operacion cambio ese saldo, el ajuste devuelve 409 sin sobrescribirlo.
+Los movimientos historicos sin esos campos se muestran como no registrados.
+
+MongoDB standalone no ofrece una transaccion entre estos documentos. Ante una
+interrupcion, la reserva queda en `Processing` o `NeedsReview` y los reintentos
+reciben 409. No expira ni se elimina automaticamente: el operador debe cotejar
+`ResourceId`, venta, movimientos y saldo antes de conciliar. Una intencion de
+ajuste en `Processing` no prueba que su saldo se aplico. No borrar la reserva
+ni generar otra clave para una operacion con resultado desconocido. Conservar
+la evidencia de conciliacion y comprobar todos los documentos antes de marcar
+una reserva completada. El sistema no incorpora conciliacion automatica ni
+garantiza atomicidad multidocumento durante una caida del proceso. Las ventas
+conservan su compensacion para fallos controlados; los fallos ambiguos requieren
+revision. Para produccion queda pendiente validar transacciones en replica set
+o un mecanismo completo de recuperacion.
+
+Las pruebas MongoDB nuevas utilizan una base aleatoria `stockmind_regression_*`
+en el servicio local `127.0.0.1:27017`, o la conexion `STOCKMIND_TEST_MONGO` de CI.
+La API de pruebas y sus repositorios reciben explicitamente esa misma base
+temporal mediante DI; se comprueba su identidad antes de ejecutar los casos.
+Nunca utilizan la base operacional. MongoDB debe estar activo antes de ejecutarlas.
+
 ```powershell
 dotnet test
 ```

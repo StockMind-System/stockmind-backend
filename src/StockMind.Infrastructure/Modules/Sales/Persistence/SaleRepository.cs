@@ -25,10 +25,15 @@ internal sealed class SaleRepository(IMongoDatabase database) : ISaleRepository
         return new PageData<Sale>(itemsTask.Result, totalTask.Result);
     }
 
-    public async Task CreateAsync(Sale sale, CancellationToken ct = default)
+    public async Task<Sale> CreateAsync(Sale sale, string operationId, string fingerprint, CancellationToken ct = default)
     {
+        var receipts = new OperationReceipts(database);
+        var replay = await receipts.BeginAsync(operationId, fingerprint, sale.Id, ct);
+        if (replay is not null)
+            return await Sales.Find(x => x.Id == replay.ResourceId).SingleAsync(ct);
         var reserved = new List<(string ProductId, int Quantity)>();
         var saleInserted = false;
+        var writesCompleted = false;
 
         try
         {
@@ -64,9 +69,17 @@ internal sealed class SaleRepository(IMongoDatabase database) : ISaleRepository
                 FechaUtc = sale.FechaUtc
             });
             await Movements.InsertManyAsync(movements, cancellationToken: ct);
+            writesCompleted = true;
+            await receipts.CompleteAsync(operationId, ct);
+            return sale;
         }
         catch
         {
+            // Keep the durable admission record even if compensation fails.
+            await receipts.RequireReviewAsync(operationId);
+            // Receipt acknowledgement may be lost after all business writes. Never
+            // remove the committed sale in that case; reconciliation retains its ID.
+            if (writesCompleted) throw;
             if (saleInserted)
                 await Sales.DeleteOneAsync(x => x.Id == sale.Id, CancellationToken.None);
             await Movements.DeleteManyAsync(
