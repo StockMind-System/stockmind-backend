@@ -13,6 +13,10 @@ internal sealed class ProductRepository(IMongoDatabase database) : IProductRepos
 {
     private IMongoCollection<Product> Products => database.GetCollection<Product>("productos");
 
+    public async Task<IReadOnlyList<Category>> ListCategoriesAsync(CancellationToken ct = default) =>
+        await database.GetCollection<Category>("categorias").Find(Builders<Category>.Filter.Empty)
+            .SortBy(value => value.Nombre).ToListAsync(ct);
+
     public async Task<PageData<Product>> ListAsync(int skip, int take, string? search, CancellationToken ct = default)
     {
         var filter = Builders<Product>.Filter.Eq(x => x.Activo, true);
@@ -48,6 +52,16 @@ internal sealed class ProductRepository(IMongoDatabase database) : IProductRepos
             return false;
         }
     }
+    public async Task<Product?> UpdateReplenishmentAsync(string id, UpdateReplenishmentRequest request, CancellationToken ct = default) =>
+        await Products.FindOneAndUpdateAsync<Product>(
+            Builders<Product>.Filter.Where(product => product.Id == id && product.Activo),
+            Builders<Product>.Update
+                .Set(product => product.LeadTimeDays, request.LeadTimeDays)
+                .Set(product => product.OrderingCost, request.OrderingCost)
+                .Set(product => product.AnnualHoldingCost, request.AnnualHoldingCost)
+                .Set(product => product.ServiceLevel, request.ServiceLevel),
+            new FindOneAndUpdateOptions<Product, Product> { ReturnDocument = ReturnDocument.After }, ct);
+
     public Task DeleteAsync(string id, CancellationToken ct = default) =>
         Products.UpdateOneAsync(
             x => x.Id == id && x.Activo,

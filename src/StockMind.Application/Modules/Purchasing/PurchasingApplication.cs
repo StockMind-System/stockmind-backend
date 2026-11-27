@@ -19,7 +19,7 @@ public sealed record PurchaseResponse(
 
 public interface IPurchaseRepository
 {
-    Task<PageData<Purchase>> ListAsync(int skip, int take, CancellationToken cancellationToken = default);
+    Task<PageData<Purchase>> ListAsync(int skip, int take, CancellationToken cancellationToken = default, HistoryFilter? filters = null);
     Task<Purchase?> GetAsync(string id, CancellationToken cancellationToken = default);
     Task<bool> TryCreateAsync(Purchase purchase, CancellationToken cancellationToken = default);
     Task<bool> ChangeStatusAsync(
@@ -30,7 +30,7 @@ public interface IPurchaseRepository
 
 public interface IPurchaseUseCases
 {
-    Task<PagedResponse<PurchaseResponse>> ListAsync(int page, int pageSize, CancellationToken cancellationToken = default);
+    Task<PagedResponse<PurchaseResponse>> ListAsync(int page, int pageSize, CancellationToken cancellationToken = default, HistoryFilter? filters = null);
     Task<PurchaseResponse> CreateAsync(CreatePurchaseRequest request, string actor, CancellationToken cancellationToken = default);
     Task<PurchaseResponse> ApproveAsync(string id, string actor, string? reason, CancellationToken cancellationToken = default);
     Task<PurchaseResponse> RejectAsync(string id, string actor, string? reason, CancellationToken cancellationToken = default);
@@ -39,11 +39,12 @@ public interface IPurchaseUseCases
 
 public sealed class PurchaseUseCases(IPurchaseRepository repository) : IPurchaseUseCases
 {
-    public async Task<PagedResponse<PurchaseResponse>> ListAsync(int page, int pageSize, CancellationToken ct = default)
+    public async Task<PagedResponse<PurchaseResponse>> ListAsync(int page, int pageSize, CancellationToken ct = default, HistoryFilter? filters = null)
     {
+        filters?.Validate("Pending", "Approved", "Rejected", "Received");
         var normalized = Pagination.Normalize(page, pageSize);
-        var data = await repository.ListAsync(normalized.Skip, normalized.PageSize, ct);
-        return Pagination.Create(data.Items.Select(ToResponse).ToArray(), normalized.Page, normalized.PageSize, data.TotalItems);
+        var data = await repository.ListAsync(normalized.Skip, normalized.PageSize, ct, filters);
+        return Pagination.Create(data.Items.Select(ToResponse).ToArray(), normalized.Page, normalized.PageSize, data.TotalItems) with { AppliedFilters = filters };
     }
 
     public async Task<PurchaseResponse> CreateAsync(CreatePurchaseRequest request, string actor, CancellationToken ct = default)

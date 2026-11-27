@@ -26,6 +26,21 @@ public sealed class ForecastUseCasesTests
         Assert.Equal("dataset-1", result.DatasetVersion);
         Assert.Equal(4, result.Forecasts.Count);
         Assert.Single(repository.Items);
+        Assert.NotNull(result.Selection);
+        Assert.Equal(3, result.Selection.ValidationFolds);
+        Assert.Equal(15, result.Selection.CandidateWape);
+        var stored = MongoDB.Bson.Serialization.BsonSerializer.Deserialize<Forecast>(MongoDB.Bson.BsonExtensionMethods.ToBson(repository.Items[0]));
+        Assert.Equal(result.Selection.Reason, stored.Selection!.Reason);
+    }
+
+    [Fact]
+    public async Task GenerateRejectsInsufficientRegisteredHistoryBeforeCallingAnalytics()
+    {
+        var repository = new InMemoryForecastRepository();
+        var useCases = new ForecastUseCases(new StubAnalyticsClient(), repository, new StubForecastHistoryReader());
+        var error = await Assert.ThrowsAsync<ArgumentException>(() => useCases.GenerateAsync("p1"));
+        Assert.Contains("cuatro semanas", error.Message);
+        Assert.Empty(repository.Items);
     }
 
     private sealed class StubAnalyticsClient : IAnalyticsClient
@@ -37,7 +52,9 @@ public sealed class ForecastUseCasesTests
                 Enumerable.Range(1, 4)
                     .Select(index => new AnalyticsWeeklyForecast(
                         new DateOnly(2026, 9, 28).AddDays(index * 7), 10 + index))
-                    .ToArray()));
+                    .ToArray(), new ForecastSelection { HistoryWeeks = 40, ValidationFolds = 3,
+                        CandidateWins = 2, BaselineWape = 20, CandidateWape = 15,
+                        RelativeWapeImprovement = 0.25, Reason = "Comparación temporal." }));
 
         public Task<AnalyticsEvaluation> EvaluateAsync(AnalyticsEvaluationRequest request, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();

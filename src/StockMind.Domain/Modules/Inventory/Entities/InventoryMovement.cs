@@ -13,7 +13,9 @@ public sealed class InventoryMovement
     public string? CreatedBy { get; set; }
     public int? PreviousStock { get; set; }
     public int? NewStock { get; set; }
-    public string Status { get; set; } = "Completed";
+    // A historical document without this field has no recorded confirmation.
+    // New operations explicitly set their status; deserialization must not invent it.
+    public string Status { get; set; } = "Legacy";
 
     public static InventoryMovement Create(
         string productoId, MovementType tipo, int cantidad, string? motivo)
@@ -36,7 +38,8 @@ public sealed class InventoryMovement
             ProductoId = productoId.Trim(),
             Tipo = tipo,
             Cantidad = cantidad,
-            Motivo = string.IsNullOrWhiteSpace(motivo) ? null : motivo.Trim()
+            Motivo = string.IsNullOrWhiteSpace(motivo) ? null : motivo.Trim(),
+            Status = "Completed"
         };
     }
 }

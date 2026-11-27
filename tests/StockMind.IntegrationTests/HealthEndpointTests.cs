@@ -13,6 +13,7 @@ public sealed class HealthEndpointTests : IClassFixture<WebApplicationFactory<Pr
         _client = factory.WithWebHostBuilder(builder =>
         {
             builder.UseSetting("MongoDb:InitializeOnStartup", "false");
+            builder.UseSetting("AutomaticEvaluation:Enabled", "false");
             builder.ConfigureLogging(logging => logging.ClearProviders());
         }).CreateClient();
 

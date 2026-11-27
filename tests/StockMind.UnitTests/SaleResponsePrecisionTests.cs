@@ -42,7 +42,7 @@ public sealed class SaleResponsePrecisionTests
             return Task.FromResult(sale);
         }
 
-        public Task<PageData<Sale>> ListAsync(int skip, int take, CancellationToken cancellationToken = default) =>
+        public Task<PageData<Sale>> ListAsync(int skip, int take, CancellationToken cancellationToken = default, HistoryFilter? filters = null) =>
             Task.FromResult(new PageData<Sale>([_persisted!], 1));
     }
 }

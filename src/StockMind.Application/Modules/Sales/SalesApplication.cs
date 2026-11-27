@@ -10,23 +10,24 @@ public sealed record SaleResponse(string Id, DateTime CreatedAtUtc, IReadOnlyCol
 
 public interface ISaleRepository
 {
-    Task<PageData<Sale>> ListAsync(int skip, int take, CancellationToken cancellationToken = default);
+    Task<PageData<Sale>> ListAsync(int skip, int take, CancellationToken cancellationToken = default, HistoryFilter? filters = null);
     Task<Sale> CreateAsync(Sale sale, string operationId, string fingerprint, CancellationToken cancellationToken = default);
 }
 
 public interface ISaleUseCases
 {
-    Task<PagedResponse<SaleResponse>> ListAsync(int page = 1, int pageSize = 10, CancellationToken cancellationToken = default);
+    Task<PagedResponse<SaleResponse>> ListAsync(int page = 1, int pageSize = 10, CancellationToken cancellationToken = default, HistoryFilter? filters = null);
     Task<SaleResponse> CreateAsync(CreateSaleRequest request, string actor, string? idempotencyKey, CancellationToken cancellationToken = default);
 }
 
 public sealed class SaleUseCases(ISaleRepository repository) : ISaleUseCases
 {
-    public async Task<PagedResponse<SaleResponse>> ListAsync(int page = 1, int pageSize = 10, CancellationToken ct = default)
+    public async Task<PagedResponse<SaleResponse>> ListAsync(int page = 1, int pageSize = 10, CancellationToken ct = default, HistoryFilter? filters = null)
     {
+        filters?.Validate();
         var normalized = Pagination.Normalize(page, pageSize);
-        var data = await repository.ListAsync(normalized.Skip, normalized.PageSize, ct);
-        return Pagination.Create(data.Items.Select(ToResponse).ToArray(), normalized.Page, normalized.PageSize, data.TotalItems);
+        var data = await repository.ListAsync(normalized.Skip, normalized.PageSize, ct, filters);
+        return Pagination.Create(data.Items.Select(ToResponse).ToArray(), normalized.Page, normalized.PageSize, data.TotalItems) with { AppliedFilters = filters };
     }
 
     public async Task<SaleResponse> CreateAsync(CreateSaleRequest request, string actor, string? idempotencyKey, CancellationToken ct = default)

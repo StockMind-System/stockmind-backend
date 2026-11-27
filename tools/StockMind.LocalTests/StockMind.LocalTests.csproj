@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../tests/StockMind.UnitTests/StockMind.UnitTests.csproj" />
+    <ProjectReference Include="../../tests/StockMind.IntegrationTests/StockMind.IntegrationTests.csproj" />
+  </ItemGroup>
+</Project>

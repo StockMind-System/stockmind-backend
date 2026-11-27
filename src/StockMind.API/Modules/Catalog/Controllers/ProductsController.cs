@@ -9,6 +9,9 @@ namespace StockMind.Catalog.Api.Controllers;
 [ApiController, Route("api/productos")]
 public sealed class ProductsController(IProductUseCases useCases) : ControllerBase
 {
+    [HttpGet("categorias"), Authorize(Policy = StockMindPermissions.ProductsView)]
+    public Task<IReadOnlyList<CategoryDto>> Categories(CancellationToken ct) => useCases.ListCategoriesAsync(ct);
+
     [HttpGet, Authorize(Policy = StockMindPermissions.ProductsView)]
     public Task<PagedResponse<ProductDto>> List(
         [FromQuery] int page = 1,
@@ -30,5 +33,9 @@ public sealed class ProductsController(IProductUseCases useCases) : ControllerBa
     [HttpDelete("{id}"), Authorize(Policy = StockMindPermissions.ProductsDeactivate)]
     public async Task<IActionResult> Delete(string id, CancellationToken ct) =>
         await useCases.DeleteAsync(id, ct) ? NoContent() : NotFound();
+
+    [HttpPatch("{id}/replenishment"), Authorize(Policy = StockMindPermissions.ProductsCreate)]
+    public async Task<ActionResult<ProductDto>> UpdateReplenishment(string id, UpdateReplenishmentRequest request, CancellationToken ct) =>
+        await useCases.UpdateReplenishmentAsync(id, request, ct) is { } item ? Ok(item) : NotFound();
 }
 

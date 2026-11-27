@@ -29,6 +29,7 @@ public static class ApplicationServices
         services.AddScoped<IEvaluationUseCases, EvaluationUseCases>();
         services.AddScoped<IAlertUseCases, AlertUseCases>();
         services.AddScoped<IReportUseCases, ReportUseCases>();
+        services.AddScoped<OperationalMeasurementUseCases>();
         return services;
     }
 }

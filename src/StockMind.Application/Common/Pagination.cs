@@ -7,7 +7,8 @@ public sealed record PagedResponse<T>(
     int Page,
     int PageSize,
     long TotalItems,
-    int TotalPages);
+    int TotalPages,
+    HistoryFilter? AppliedFilters = null);
 
 public static class Pagination
 {

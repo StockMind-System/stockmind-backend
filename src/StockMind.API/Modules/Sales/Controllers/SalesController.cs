@@ -14,7 +14,10 @@ public sealed class SalesController(ISaleUseCases useCases) : ControllerBase
     public Task<PagedResponse<SaleResponse>> List(
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 10,
-        CancellationToken ct = default) => useCases.ListAsync(page, pageSize, ct);
+        [FromQuery] string? productId = null, [FromQuery] DateOnly? from = null,
+        [FromQuery] DateOnly? to = null, [FromQuery] string? state = null,
+        [FromQuery] string? search = null, CancellationToken ct = default) =>
+        useCases.ListAsync(page, pageSize, ct, new HistoryFilter(productId, from, to, state, search));
     [HttpPost, Authorize(Policy = StockMindPermissions.SalesCreate)]
     public async Task<ActionResult<SaleResponse>> Create(CreateSaleRequest request, CancellationToken ct) =>
         Ok(await useCases.CreateAsync(request,

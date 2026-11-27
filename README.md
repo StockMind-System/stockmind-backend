@@ -1,5 +1,231 @@
 # StockMind Backend
 
+## Alta de productos comprensible
+
+`GET /api/productos/categorias`, con permiso de consulta de productos, devuelve
+los nombres, identificadores y descripciones del catálogo persistido. El formulario
+presenta nombres para seleccionar, y la API rechaza una categoría inexistente al
+crear un producto. Los códigos internos no deben escribirse manualmente.
+
+El alta se divide en identificación, precio/existencias y reposición. Precio,
+plazo y costos se ingresan expresamente; no se rellenan importes de ejemplo.
+El responsable de compras o administración aporta los costos. Las ayudas explican
+cuándo completarlos, ejemplos de cálculo y el significado del nivel de servicio.
+Los productos existentes conservan su configuración. Estos cambios requieren
+reiniciar la API para habilitar la consulta nueva de categorías.
+
+## Consultas de historial para el cliente
+
+`GET /api/ventas`, `/api/inventario` y `/api/compras` aceptan los parámetros
+opcionales `productId`, `search`, `from`, `to` y `state`, además de `page` y
+`pageSize`. Texto busca por nombre/código de producto y por referencia de venta,
+motivo del movimiento o proveedor/documento, según el módulo. Los términos se
+escapan antes de usarse en expresiones de búsqueda.
+
+`from` y `to` usan `yyyy-MM-dd` e incluyen ambos días completos en Perú (UTC-5).
+La consulta MongoDB emplea límite inferior inclusivo y superior exclusivo. Los
+filtros y el conteo se aplican antes de la paginación. Se rechazan rangos invertidos,
+textos de más de 100 caracteres y estados ajenos al módulo. `state` permite
+`Pending/Approved/Received/Rejected` en compras y `Entrada/Salida/Ajuste` en
+inventario; ventas no admite estados. La respuesta confirma `appliedFilters`.
+
+El reporte de alertas acepta `search` por nombre/código; la clasificación ABC
+se calcula sobre el catálogo completo antes de filtrar los resultados.
+Estos cambios requieren reiniciar la API que esté ejecutando una versión anterior.
+
+## Evaluaciones automáticas
+
+El backend ejecuta evaluaciones al iniciar y después de cada intervalo de
+`AutomaticEvaluation:IntervalSeconds` (300 segundos por defecto), con
+`AutomaticEvaluation:Enabled=true`. El proceso trabaja en segundo plano, sin
+bloquear ventas, inventario ni consultas. Se limita a calcular y guardar
+evaluaciones; no crea compras, movimientos o pronósticos futuros publicados.
+
+Para cada producto activo consulta hasta 52 semanas cerradas de ventas. Se
+excluye la primera semana registrada, que puede ser parcial, y no se inventa
+historia anterior al primer registro. Los intervalos posteriores sin ventas
+registradas cuentan como cero ventas registradas, no como demanda perdida.
+La semana es de lunes a domingo UTC, coherente con el pronóstico existente.
+
+Con al menos ocho semanas completas, reserva las últimas cuatro como prueba.
+Envía únicamente las anteriores a Python para entrenar y seleccionar entre
+XGBoost y MA4; después envía las ventas y estimaciones de las semanas reservadas
+al endpoint de métricas existente. La evaluación se identifica como
+`historical_backtest`: es una prueba histórica, no validación prospectiva ni
+garantía estadística por contar con ocho semanas.
+
+También compara pronósticos `valid` guardados antes del comienzo de su primera
+semana, una vez cerrado el horizonte completo, como `observed_forecast`.
+Exige unidad y método compatibles, versiones, fechas consecutivas y cobertura
+del historial observado. Los ejemplos precargados `synthetic_demo` no se
+presentan como pronósticos validados. No utiliza semanas futuras o en curso.
+
+Las evaluaciones incluyen SKU, nombre, tipo, origen, versiones, corte del
+entrenamiento y pares semanales observado/estimado. Si existe la marca de datos
+sintéticos del sistema, se informa `system_with_demo_data`, que puede incluir
+mezcla con registros posteriores, sin atribuir resultados a una empresa real.
+
+El ID SHA-256 incluye protocolo, producto y datos usados. El índice `_id`
+impide duplicados; un ciclo sin cambios no recalcula resultados ya guardados.
+Las correcciones del historial generan otra evaluación y conservan la anterior.
+Si cambia la definición del protocolo o el modelo externo, debe incrementarse
+`AutomaticEvaluationUseCase.ProtocolVersion` para reevaluar entradas sin cambios.
+Dos instancias pueden repetir cómputo, pero no insertar dos evaluaciones con el
+mismo ID. No hay transacción entre lecturas de ventas y pronósticos.
+
+Si Analytics falla, se conservan los registros y el siguiente ciclo reintenta.
+`GET /api/evaluaciones/estado` (permiso `AnalyticsView`) informa estado, fechas y
+contadores de la última revisión del proceso actual. Ese estado se reinicia
+con la API; las evaluaciones permanecen en MongoDB. La consulta de evaluaciones
+admite buscar por SKU. Los endpoints manuales se conservan por compatibilidad,
+pero las pantallas de Planificación no exigen listas numéricas.
+
+## Confirmación de movimientos de demostración anteriores
+
+Los documentos antiguos sin `Status` se presentan como `Legacy` (registro anterior
+sin confirmación conservada). No se convierten implícitamente en `Completed` al
+leerlos. El reporte y el historial mantienen la misma interpretación.
+
+Con la carga sintética habilitada, el inicializador confirma únicamente movimientos
+originales que coinciden exactamente en ID, producto, tipo, cantidad, motivo y
+fecha con el generador de la misma versión/semilla. Exige el marcador sintético
+existente y ausencia del campo `Status`; no modifica estados explícitos, registros
+ajenos, existencias, cantidades ni responsables. Antes de actualizar conserva el
+documento original en `metadata_sistema/synthetic-movement-status-v1:<id>` y registra
+el resultado. En MongoDB standalone intención y resultado son escrituras separadas.
+Los casos no reconocidos siguen pendientes de revisión, sin inventar auditoría.
+
+## Indicadores automáticos de actividad
+
+`GET /api/reportes/resumen` incluye `activity`: unidades en inventario de
+productos activos, productos con stock positivo igual o inferior al mínimo,
+unidades vendidas, unidades ingresadas/retiradas, número de ajustes confirmados,
+movimientos por revisar y fecha UTC del cálculo. Se recalcula desde los datos
+persistidos en cada consulta; no exige cargar mediciones antes/después.
+
+Los totales de entradas y salidas se agregan en MongoDB y solo incluyen
+movimientos `Completed`. Las salidas ya incluyen ventas: no se suman nuevamente.
+Los ajustes establecen un saldo absoluto y se cuentan como operaciones aparte.
+Los movimientos sin estado o con estado distinto de `Completed`/`Rejected`
+se señalan para revisión y se excluyen de esos totales. Los rechazos no cuentan.
+Ventas y movimientos abarcan el historial completo; los saldos corresponden al
+catálogo activo actual. Son consultas independientes, no una instantánea
+transaccional de todas las colecciones.
+
+Las mediciones documentadas siguen disponibles en `/api/reportes/mediciones`
+para validación y evidencia. No se deduce demanda perdida de ventas atendidas ni
+exactitud física del saldo registrado. Consultar indicadores no crea mediciones,
+ajustes, pronósticos o compras.
+
+## Costos de reposición completos
+
+La creación de productos exige costo por pedido y costo anual de mantener una
+unidad mayores que cero. `PATCH /api/productos/{id}/replenishment` permite
+configurar esos costos, plazo y nivel de servicio con el permiso de gestión de
+productos (`ProductsCreate`). La actualización solo cambia esos parámetros;
+conserva SKU, precio, stock y operaciones.
+
+En Development, con `SeedData:Enabled=true`, el inicializador también completa
+los dos costos vacíos/no positivos de los doce productos originales de la demo.
+Exige el marcador `synthetic-seed.isSynthetic=true` y coincidencia de ID y SKU.
+Conserva los costos válidos, no completa productos externos al catálogo y no
+crea ventas para simular demanda inexistente. Los supuestos son los mismos del
+catálogo inicial: S/ 25 por pedido y mantenimiento anual igual al mayor entre
+20 % del precio inicial y S/ 0,50. Son parámetros sintéticos, no costos reales.
+Cada cambio se registra en `metadata_sistema/synthetic-replenishment-repair-v1`.
+Repetir el arranque no vuelve a modificar valores válidos ni duplica cambios.
+
+La reparación se aplica al reiniciar el backend actualizado. Para ejecutar solo
+la inicialización, sin abrir otro servidor HTTP, puede usarse en Development:
+
+```powershell
+dotnet run --project src/StockMind.API -- --DemoData:RepairOnly=true
+```
+
+Un producto nuevo sin ventas conserva su estado de historial insuficiente;
+los costos completos no sustituyen demanda observada ni autorizan inventarla.
+
+## Subsanación de reposición e indicadores
+
+Las alertas consultan el último pronóstico válido guardado por SKU. Para usarlo,
+exigen unidad `units`, método XGBoost o MA4, versiones identificadas, semanas
+consecutivas y cobertura de todo el plazo de entrega desde la fecha UTC actual.
+La demanda se distribuye uniformemente dentro de cada semana y alimenta el ROP.
+Sin cobertura compatible se usa el histórico, con motivo explícito. El stock de
+seguridad conserva la variabilidad histórica y EOQ conserva la demanda anual
+histórica: cuatro semanas de pronóstico no se anualizan automáticamente.
+La generación desde ventas usa las últimas 52 semanas cerradas, sin incorporar
+la semana UTC en curso como si estuviera completa.
+
+La reposición requiere cuatro semanas completas desde la primera venta, sin
+rellenar semanas anteriores ficticias; se excluye la primera semana que podría
+ser parcial. Las semanas intermedias sin ventas se consideran cero; la ausencia
+de un registro no prueba ausencia de demanda perdida. Los cortes son lunes UTC.
+`approvedIncoming` suma solo compras aprobadas y `pendingApproval` solo las
+solicitudes sin aprobar; recibidas/rechazadas no se vuelven a sumar.
+`inventoryPosition` es saldo más entradas aprobadas, sin modificar el saldo.
+
+La regla se activa cuando esa posición no supera el mayor de mínimo y ROP.
+Para demanda habitual, la reserva usa la variabilidad de hasta las 12 semanas
+cerradas más recientes. Un historial con al menos 12 semanas, alguna venta y la
+mitad o más de las semanas sin ventas se trata como intermitente. Conserva la
+variabilidad del historial completo y, cuando hay 12 ventanas históricas del
+plazo, protege los picos con un umbral empírico de al menos el percentil 97,5.
+Las ventanas usan semanas enteras para evitar diluir una venta concentrada
+cuando solo hay información semanal.
+
+Con costos completos propone el mayor de la brecha al nivel de reposición y el
+lote económico, acotado por la posición y el límite de cobertura. El límite añade
+cuatro semanas de demanda media al ROP. Cuando existen ventanas de demanda
+intermitente suficientes, el límite añade cinco semanas y la referencia del
+lote es 1,5 veces el EOQ redondeado. La interfaz conserva EOQ como referencia.
+Sin costos usa entrega más siete días y reserva. `targetStock` es el límite
+de cobertura, no el objetivo obligatorio de cada pedido. Una solicitud pendiente
+bloquea otra sugerencia. `planningReason`, `historyWeeks` y los estados
+`SolicitudPendiente`, `CompraEnCurso`, `HistorialInsuficiente` explican el caso.
+Las entradas no tienen fecha prometida en el contrato: el usuario debe verificar
+su llegada; contarlas no garantiza evitar un quiebre durante la espera.
+
+Los pronósticos conservan `selection` de Python: historial, tres cortes,
+victorias, WAPE y motivo. El umbral de 10 % decide selección; no acredita una
+mejora empresarial. `generate/{productId}` rechaza menos de cuatro semanas
+antes de llamar al servicio. Los registros antiguos admiten `selection=null`.
+
+El simulador sin base de datos se ejecuta desde este repositorio:
+
+```powershell
+dotnet run --project tools/StockMind.PlanningEvaluation -- ../evaluacion_mejoras/escenarios_regla_adaptativa.json ../evaluacion_mejoras/reposicion_regla_adaptativa.json
+```
+
+Compara mínimo/máximo, referencia EOQ, cobertura V2 y regla adaptativa V3 con
+idéntica demanda, plazos y saldo inicial. Mantiene las fórmulas de las referencias.
+Guarda costos de pedidos, almacenamiento y demanda no atendida, además de exceso
+e inventario valorizado. También identifica cuántas unidades quedaron sin atender
+antes de la primera recepción posible. Los costos declarados son sintéticos.
+No mide tiempo humano, infraestructura ni ahorros reales.
+
+`GET /api/reportes/mediciones` permite filtrar por `study`, `scope`, `synthetic`,
+`page` y `pageSize`. `POST /api/reportes/mediciones` registra observaciones
+inmutables de un periodo con fase `Before` o `After`, evidencia, origen sintético
+o declarado de campo, y responsable del JWT. La escritura requiere permisos de
+reportes y creación de inventario y el encabezado `Idempotency-Key`.
+
+Las observaciones calculan quiebres (oportunidades no atendidas / oportunidades),
+excedente valorizado, exactitud física (SKU coincidentes / contados) y minutos
+de planificación. Exigen pares completos, numeradores válidos y fechas UTC
+ordenadas dentro del periodo. Un denominador cero produce null, no 0 % ni 100 %.
+Registrar un conteo no modifica existencias ni constituye aceptación empresarial:
+el respaldo y la conciliación deben verificarse aparte. No se precargan mediciones
+de campo ni se mezclan registros para atribuir una mejora automáticamente.
+
+La suite normal sigue ejecutándose con `dotnet test`. Si el entorno bloquea el
+socket de testhost, `tools/StockMind.LocalTests` ejecuta las mismas aserciones
+unitarias dentro de un proceso. Este ejecutor no sustituye VSTest ni ejecuta
+la integración MongoDB por defecto. El modo explícito `--integration ruta.json`
+ejecuta las aserciones de integración existentes con TestServer y MongoDB dentro
+del proceso, sin VSTest, y conserva su resultado por separado. Los ensayos de
+integración usan bases temporales aisladas.
+
 API REST construida con ASP.NET Core 8 como monolito modular y arquitectura
 hexagonal. MongoDB almacena la informacion operacional y el servicio Python de
 analytics realiza el entrenamiento, las predicciones y la evaluacion.

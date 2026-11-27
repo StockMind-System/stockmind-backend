@@ -17,7 +17,7 @@ public sealed record AnalyticsWeeklyForecast(DateOnly WeekStart, double Predicte
 public sealed record AnalyticsForecast(
     string Sku, DateOnly CutoffDate, int HorizonWeeks, string Unit, string Method,
     string ModelVersion, string DatasetVersion, string Status,
-    IReadOnlyCollection<AnalyticsWeeklyForecast> Forecasts);
+    IReadOnlyCollection<AnalyticsWeeklyForecast> Forecasts, ForecastSelection? Selection = null);
 public sealed record EvaluateModelRequest(
     IReadOnlyCollection<double> YTrue,
     IReadOnlyCollection<double> YPred,
@@ -31,11 +31,15 @@ public sealed record AnalyticsEvaluation(
 public sealed record ForecastResponse(
     string Id, string Sku, DateOnly CutoffDate, int HorizonWeeks, string Unit,
     string Method, string ModelVersion, string DatasetVersion, string Status,
-    IReadOnlyCollection<WeeklyForecastResponse> Forecasts, DateTime CreatedAtUtc);
+    IReadOnlyCollection<WeeklyForecastResponse> Forecasts, DateTime CreatedAtUtc, ForecastSelection? Selection = null);
 public sealed record WeeklyForecastResponse(DateOnly WeekStart, double PredictedDemand);
 public sealed record ModelEvaluationResponse(
     string Id, string Model, double Mae, double Rmse, double? Wape,
-    double? R2, string? Reason, DateTime EvaluatedAtUtc);
+    double? R2, string? Reason, DateTime EvaluatedAtUtc,
+    string? Sku = null, string? ProductName = null, string? EvaluationKind = null,
+    string? DataOrigin = null, string? Method = null, string? ModelVersion = null,
+    string? DatasetVersion = null, string? ForecastId = null, DateOnly? TrainingCutoffDate = null,
+    IReadOnlyCollection<EvaluationWeek>? Weeks = null);
 
 public interface IAnalyticsClient
 {
@@ -98,6 +102,7 @@ public sealed class ForecastUseCases(
             ModelVersion = response.ModelVersion,
             DatasetVersion = response.DatasetVersion,
             Status = response.Status,
+            Selection = response.Selection,
             Forecasts = response.Forecasts.Select(x => new WeeklyForecast
             {
                 WeekStart = x.WeekStart,
@@ -112,6 +117,8 @@ public sealed class ForecastUseCases(
     {
         var history = await historyReader.GetAsync(productId, ct)
             ?? throw new NotFoundException("Producto no encontrado.");
+        if (history.Weeks.Count < 4)
+            throw new ArgumentException("Se requieren al menos cuatro semanas completas de ventas registradas para calcular un pronóstico.");
         return await CreateAsync(new CreateForecastRequest(
             history.Sku, "demand_model", 4, "units", history.Weeks), ct);
     }
@@ -120,7 +127,7 @@ public sealed class ForecastUseCases(
         value.Id, value.Sku, value.CutoffDate, value.HorizonWeeks, value.Unit,
         value.Method, value.ModelVersion, value.DatasetVersion, value.Status,
         value.Forecasts.Select(x => new WeeklyForecastResponse(x.WeekStart, x.PredictedDemand)).ToArray(),
-        value.FechaUtc);
+        value.FechaUtc, value.Selection);
 }
 
 public sealed class EvaluationUseCases(IAnalyticsClient client, IEvaluationRepository repository) : IEvaluationUseCases
@@ -151,7 +158,9 @@ public sealed class EvaluationUseCases(IAnalyticsClient client, IEvaluationRepos
 
     private static ModelEvaluationResponse ToResponse(ModelEvaluation value) => new(
         value.Id, value.Modelo, value.Mae, value.Rmse, value.Wape,
-        value.R2, value.Reason, value.FechaUtc);
+        value.R2, value.Reason, value.FechaUtc, value.Sku, value.ProductName, value.EvaluationKind,
+        value.DataOrigin, value.Method, value.ModelVersion, value.DatasetVersion, value.ForecastId,
+        value.TrainingCutoffDate, value.Weeks);
 }
 
 

@@ -48,17 +48,18 @@ internal sealed class ForecastHistoryReader(IMongoDatabase database) : IForecast
             .Find(item => item.Id == productId && item.Activo).FirstOrDefaultAsync(ct);
         if (product is null) return null;
         var cutoff = DateTime.UtcNow.Date;
-        var start = cutoff.AddDays(-7 * 51);
+        var currentWeek = StartOfWeek(cutoff);
+        var start = currentWeek.AddDays(-7 * 52);
         var sales = await database.GetCollection<Sale>("ventas")
-            .Find(sale => sale.FechaUtc >= start).ToListAsync(ct);
+            .Find(sale => sale.FechaUtc >= start && sale.FechaUtc < currentWeek).ToListAsync(ct);
         var demandByWeek = sales.SelectMany(sale => sale.Detalles
                 .Where(detail => detail.ProductoId == productId)
                 .Select(detail => new { sale.FechaUtc, detail.Cantidad }))
             .GroupBy(item => StartOfWeek(item.FechaUtc))
             .ToDictionary(group => group.Key, group => (double)group.Sum(item => item.Cantidad));
-        var currentWeek = StartOfWeek(cutoff);
-        var weeks = Enumerable.Range(0, 52)
-            .Select(offset => currentWeek.AddDays(-7 * (51 - offset)))
+        var firstWeek = demandByWeek.Count == 0 ? currentWeek : demandByWeek.Keys.Min().AddDays(7);
+        var weeks = Enumerable.Range(0, Math.Max(0, (currentWeek - firstWeek).Days / 7))
+            .Select(offset => firstWeek.AddDays(7 * offset))
             .Select(week => new WeeklyDemandInput(
                 DateOnly.FromDateTime(week), demandByWeek.GetValueOrDefault(week)))
             .ToArray();
@@ -104,9 +105,11 @@ internal sealed class EvaluationRepository(IMongoDatabase database) : IEvaluatio
         if (!string.IsNullOrWhiteSpace(search))
         {
             var regex = new BsonRegularExpression(Regex.Escape(search), "i");
-            filter = Builders<ModelEvaluation>.Filter.Regex(x => x.Modelo, regex);
+            filter = Builders<ModelEvaluation>.Filter.Or(
+                Builders<ModelEvaluation>.Filter.Regex(x => x.Modelo, regex),
+                Builders<ModelEvaluation>.Filter.Regex(x => x.Sku, regex));
         }
-        var itemsTask = Collection.Find(filter).SortByDescending(x => x.FechaUtc).Skip(skip).Limit(take).ToListAsync(ct);
+        var itemsTask = Collection.Find(filter).SortByDescending(x => x.FechaUtc).ThenBy(x => x.Sku).ThenBy(x => x.Id).Skip(skip).Limit(take).ToListAsync(ct);
         var totalTask = Collection.CountDocumentsAsync(filter, cancellationToken: ct);
         await Task.WhenAll(itemsTask, totalTask);
         return new PageData<ModelEvaluation>(itemsTask.Result, totalTask.Result);
@@ -129,6 +132,12 @@ public static class DependencyInjection
         services.AddScoped<IForecastRepository, ForecastRepository>();
         services.AddScoped<IEvaluationRepository, EvaluationRepository>();
         services.AddScoped<IForecastHistoryReader, ForecastHistoryReader>();
+        services.AddScoped<IAutomaticEvaluationStore, AutomaticEvaluationStore>();
+        services.AddScoped<AutomaticEvaluationUseCase>();
+        services.Configure<AutomaticEvaluationOptions>(configuration.GetSection("AutomaticEvaluation"));
+        services.AddSingleton<AutomaticEvaluationStatusState>();
+        services.AddSingleton<IAutomaticEvaluationStatusReader>(provider => provider.GetRequiredService<AutomaticEvaluationStatusState>());
+        services.AddHostedService<AutomaticEvaluationWorker>();
         return services;
     }
 }

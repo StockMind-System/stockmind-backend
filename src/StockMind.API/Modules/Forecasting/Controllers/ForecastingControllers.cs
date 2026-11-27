@@ -27,6 +27,9 @@ public sealed class ForecastsController(IForecastUseCases useCases) : Controller
 [ApiController, Route("api/evaluaciones")]
 public sealed class EvaluationsController(IEvaluationUseCases useCases) : ControllerBase
 {
+    [HttpGet("estado"), Authorize(Policy = StockMindPermissions.AnalyticsView)]
+    public AutomaticEvaluationStatus Status([FromServices] IAutomaticEvaluationStatusReader status) => status.Read();
+
     [HttpGet, Authorize(Policy = StockMindPermissions.AnalyticsView)]
     public Task<PagedResponse<ModelEvaluationResponse>> List(
         [FromQuery] int page = 1,

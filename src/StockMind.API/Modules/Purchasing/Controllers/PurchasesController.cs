@@ -13,7 +13,10 @@ public sealed class PurchasesController(IPurchaseUseCases useCases) : Controller
     [HttpGet, Authorize(Policy = StockMindPermissions.PurchasesView)]
     public Task<PagedResponse<PurchaseResponse>> List(
         [FromQuery] int page = 1, [FromQuery] int pageSize = 10,
-        CancellationToken ct = default) => useCases.ListAsync(page, pageSize, ct);
+        [FromQuery] string? productId = null, [FromQuery] DateOnly? from = null,
+        [FromQuery] DateOnly? to = null, [FromQuery] string? state = null,
+        [FromQuery] string? search = null, CancellationToken ct = default) =>
+        useCases.ListAsync(page, pageSize, ct, new HistoryFilter(productId, from, to, state, search));
 
     [HttpPost, Authorize(Policy = StockMindPermissions.PurchasesCreate)]
     public async Task<ActionResult<PurchaseResponse>> Create(CreatePurchaseRequest request, CancellationToken ct) =>

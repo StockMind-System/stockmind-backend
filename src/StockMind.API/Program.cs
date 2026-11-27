@@ -44,13 +44,19 @@ builder.Services
 
 var app = builder.Build();
 
-if (app.Configuration.GetValue("MongoDb:InitializeOnStartup", true))
+var repairDemoOnly = app.Configuration.GetValue<bool>("DemoData:RepairOnly");
+if (repairDemoOnly && (!app.Environment.IsDevelopment() || !app.Configuration.GetValue<bool>("SeedData:Enabled")))
+    throw new InvalidOperationException("La corrección de demostración requiere Development y SeedData:Enabled=true.");
+
+if (repairDemoOnly || app.Configuration.GetValue("MongoDb:InitializeOnStartup", true))
 {
     await using var scope = app.Services.CreateAsyncScope();
     await scope.ServiceProvider
         .GetRequiredService<IMongoDbInitializer>()
         .InitializeAsync();
 }
+
+if (repairDemoOnly) return;
 
 app.UseMiddleware<ExceptionMiddleware>();
 app.UseMiddleware<RequestLoggingMiddleware>();

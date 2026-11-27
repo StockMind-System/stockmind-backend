@@ -16,9 +16,21 @@ internal sealed class SaleRepository(IMongoDatabase database) : ISaleRepository
     private IMongoCollection<InventoryMovement> Movements =>
         database.GetCollection<InventoryMovement>("movimientos_inventario");
 
-    public async Task<PageData<Sale>> ListAsync(int skip, int take, CancellationToken ct = default)
+    public async Task<PageData<Sale>> ListAsync(int skip, int take, CancellationToken ct = default, HistoryFilter? filters = null)
     {
         var filter = Builders<Sale>.Filter.Empty;
+        if (filters?.ProductId is { Length: > 0 } productId)
+            filter &= Builders<Sale>.Filter.ElemMatch(x => x.Detalles, x => x.ProductoId == productId);
+        if (filters?.FromUtc is { } from) filter &= Builders<Sale>.Filter.Gte(x => x.FechaUtc, from);
+        if (filters?.UntilUtc is { } until) filter &= Builders<Sale>.Filter.Lt(x => x.FechaUtc, until);
+        if (!string.IsNullOrWhiteSpace(filters?.Search))
+        {
+            var regex = new MongoDB.Bson.BsonRegularExpression(System.Text.RegularExpressions.Regex.Escape(filters.Search.Trim()), "i");
+            var ids = await Products.Find(Builders<Product>.Filter.Regex(x => x.Nombre, regex) |
+                Builders<Product>.Filter.Regex(x => x.Sku, regex)).Project(x => x.Id).ToListAsync(ct);
+            filter &= Builders<Sale>.Filter.Regex(x => x.Id, regex) |
+                Builders<Sale>.Filter.ElemMatch(x => x.Detalles, x => ids.Contains(x.ProductoId));
+        }
         var itemsTask = Sales.Find(filter).SortByDescending(x => x.FechaUtc).Skip(skip).Limit(take).ToListAsync(ct);
         var totalTask = Sales.CountDocumentsAsync(filter, cancellationToken: ct);
         await Task.WhenAll(itemsTask, totalTask);
@@ -66,6 +78,7 @@ internal sealed class SaleRepository(IMongoDatabase database) : ISaleRepository
                 Tipo = MovementType.Salida,
                 Cantidad = item.Quantity,
                 Motivo = $"Venta {sale.Id}",
+                Status = "Completed",
                 FechaUtc = sale.FechaUtc
             });
             await Movements.InsertManyAsync(movements, cancellationToken: ct);

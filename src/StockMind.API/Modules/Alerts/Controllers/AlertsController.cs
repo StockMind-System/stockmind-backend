@@ -13,6 +13,6 @@ public sealed class AlertsController(IAlertUseCases useCases) : ControllerBase
     public Task<PagedResponse<ReplenishmentAlertResponse>> List(
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 10,
-        CancellationToken ct = default) => useCases.ListAsync(page, pageSize, ct);
+        [FromQuery] string? search = null, CancellationToken ct = default) => useCases.ListAsync(page, pageSize, ct, search);
 }
 

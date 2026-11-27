@@ -24,7 +24,9 @@ public sealed class PurchasingAndReplenishmentTests
         Assert.Equal(0, item.SafetyStock);
         Assert.Equal(10, item.ReorderPoint);
         Assert.NotNull(item.Eoq);
-        Assert.Equal(73, item.SuggestedQuantity);
+        Assert.Equal(50, item.SuggestedQuantity);
+        Assert.Equal(50, item.TargetStock);
+        Assert.True(item.Eoq > item.SuggestedQuantity);
     }
 
     [Fact]
@@ -55,7 +57,7 @@ public sealed class PurchasingAndReplenishmentTests
     {
         private readonly List<Purchase> _items = [];
         public int ReceivedCount { get; private set; }
-        public Task<PageData<Purchase>> ListAsync(int skip, int take, CancellationToken cancellationToken = default) =>
+        public Task<PageData<Purchase>> ListAsync(int skip, int take, CancellationToken cancellationToken = default, HistoryFilter? filters = null) =>
             Task.FromResult(new PageData<Purchase>(_items.Skip(skip).Take(take).ToArray(), _items.Count));
         public Task<Purchase?> GetAsync(string id, CancellationToken cancellationToken = default) =>
             Task.FromResult(_items.SingleOrDefault(item => item.Id == id));

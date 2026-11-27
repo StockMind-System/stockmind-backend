@@ -15,9 +15,22 @@ internal sealed class InventoryRepository(IMongoDatabase database) : IInventoryR
         database.GetCollection<InventoryMovement>("movimientos_inventario");
     private IMongoCollection<Product> Products => database.GetCollection<Product>("productos");
 
-    public async Task<PageData<InventoryMovement>> ListAsync(int skip, int take, CancellationToken ct = default)
+    public async Task<PageData<InventoryMovement>> ListAsync(int skip, int take, CancellationToken ct = default, HistoryFilter? filters = null)
     {
         var filter = Builders<InventoryMovement>.Filter.Empty;
+        if (filters?.ProductId is { Length: > 0 } productId) filter &= Builders<InventoryMovement>.Filter.Eq(x => x.ProductoId, productId);
+        if (filters?.FromUtc is { } from) filter &= Builders<InventoryMovement>.Filter.Gte(x => x.FechaUtc, from);
+        if (filters?.UntilUtc is { } until) filter &= Builders<InventoryMovement>.Filter.Lt(x => x.FechaUtc, until);
+        if (!string.IsNullOrWhiteSpace(filters?.State))
+            filter &= Builders<InventoryMovement>.Filter.Eq(x => x.Tipo, Enum.Parse<MovementType>(filters.State));
+        if (!string.IsNullOrWhiteSpace(filters?.Search))
+        {
+            var regex = new MongoDB.Bson.BsonRegularExpression(System.Text.RegularExpressions.Regex.Escape(filters.Search.Trim()), "i");
+            var ids = await Products.Find(Builders<Product>.Filter.Regex(x => x.Nombre, regex) |
+                Builders<Product>.Filter.Regex(x => x.Sku, regex)).Project(x => x.Id).ToListAsync(ct);
+            filter &= Builders<InventoryMovement>.Filter.Regex(x => x.Motivo, regex) |
+                Builders<InventoryMovement>.Filter.In(x => x.ProductoId, ids);
+        }
         var itemsTask = Movements.Find(filter).SortByDescending(x => x.FechaUtc).Skip(skip).Limit(take).ToListAsync(ct);
         var totalTask = Movements.CountDocumentsAsync(filter, cancellationToken: ct);
         await Task.WhenAll(itemsTask, totalTask);

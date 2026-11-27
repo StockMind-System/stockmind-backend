@@ -13,7 +13,11 @@ public interface IReportUseCases
 public sealed record ReportSummaryResponse(
     long Products, long Sales, decimal Revenue, long Stockouts,
     long ExcessUnits, double? ForecastAccuracy, double? PlanningMinutes,
-    string? PlanningReason, DateTime? PeriodStartUtc, DateTime? PeriodEndUtc);
+    string? PlanningReason, DateTime? PeriodStartUtc, DateTime? PeriodEndUtc, double? ForecastWape = null,
+    InventoryActivityResponse? Activity = null);
+public sealed record InventoryActivityResponse(
+    long StockUnits, long LowStockProducts, long SoldUnits, long IncomingUnits,
+    long OutgoingUnits, long CompletedAdjustments, long PendingMovements, DateTime CalculatedAtUtc);
 public sealed class ReportUseCases(IReportReader reader) : IReportUseCases
 {
     public async Task<ReportSummaryResponse> GetSummaryAsync(CancellationToken ct = default)
@@ -23,7 +27,11 @@ public sealed class ReportUseCases(IReportReader reader) : IReportUseCases
             summary.Productos, summary.Ventas, summary.Ingresos, summary.Quiebres,
             summary.UnidadesExcedentes, summary.ExactitudPronostico,
             summary.MinutosPlanificacion, summary.PlanningReason,
-            summary.PeriodStartUtc, summary.PeriodEndUtc);
+            summary.PeriodStartUtc, summary.PeriodEndUtc, summary.ForecastWape,
+            summary.Activity is { } activity ? new InventoryActivityResponse(
+                activity.StockUnits, activity.LowStockProducts, activity.SoldUnits,
+                activity.IncomingUnits, activity.OutgoingUnits, activity.CompletedAdjustments,
+                activity.PendingMovements, activity.CalculatedAtUtc) : null);
     }
 }
 

@@ -14,7 +14,10 @@ public sealed class InventoryController(IInventoryUseCases useCases) : Controlle
     public Task<PagedResponse<InventoryMovementResponse>> List(
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 10,
-        CancellationToken ct = default) => useCases.ListAsync(page, pageSize, ct);
+        [FromQuery] string? productId = null, [FromQuery] DateOnly? from = null,
+        [FromQuery] DateOnly? to = null, [FromQuery] string? state = null,
+        [FromQuery] string? search = null, CancellationToken ct = default) =>
+        useCases.ListAsync(page, pageSize, ct, new HistoryFilter(productId, from, to, state, search));
 
     [HttpPost, Authorize(Policy = StockMindPermissions.InventoryCreate)]
     public async Task<IActionResult> Register(RegisterInventoryMovementRequest request, CancellationToken ct)

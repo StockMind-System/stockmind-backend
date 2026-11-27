@@ -9,6 +9,7 @@ using StockMind.Identity.Domain.Entities;
 using StockMind.Inventory.Domain.Entities;
 using StockMind.Sales.Domain.Entities;
 using StockMind.Purchasing.Domain.Entities;
+using StockMind.Reporting.Domain;
 
 namespace StockMind.Infrastructure.Persistence;
 
@@ -53,6 +54,8 @@ internal sealed class MongoDbInitializer(
         await SeedWhenEmptyAsync("movimientos_inventario", CreateMovements(products, sales), ct);
         await SeedWhenEmptyAsync("ventas", sales, ct);
         await SeedWhenEmptyAsync("predicciones", CreateForecasts(products), ct);
+        await RepairSyntheticReplenishmentAsync(products, ct);
+        await RepairSyntheticMovementStatusesAsync(CreateMovements(products, sales), ct);
 
         var metadata = database.GetCollection<BsonDocument>("metadata_sistema");
         var document = new BsonDocument
@@ -210,6 +213,94 @@ internal sealed class MongoDbInitializer(
                     .Descending(x => x.CutoffDate),
                 new CreateIndexOptions { Name = "ix_predicciones_sku_corte" }),
             cancellationToken: ct);
+
+        await database.GetCollection<OperationalMeasurement>("mediciones_operativas").Indexes.CreateOneAsync(
+            new CreateIndexModel<OperationalMeasurement>(
+                Builders<OperationalMeasurement>.IndexKeys.Ascending(x => x.Study).Ascending(x => x.Scope)
+                    .Ascending(x => x.Synthetic).Descending(x => x.PeriodEndUtc),
+                new CreateIndexOptions { Name = "ix_mediciones_estudio_alcance_origen_periodo" }),
+            cancellationToken: ct);
+    }
+
+    private async Task RepairSyntheticMovementStatusesAsync(IReadOnlyCollection<InventoryMovement> defaults, CancellationToken ct)
+    {
+        var metadata = database.GetCollection<BsonDocument>("metadata_sistema");
+        var marker = await metadata.Find(Builders<BsonDocument>.Filter.Eq("_id", "synthetic-seed") &
+            Builders<BsonDocument>.Filter.Eq("isSynthetic", true) &
+            Builders<BsonDocument>.Filter.Eq("randomSeed", _seed.RandomSeed) &
+            Builders<BsonDocument>.Filter.Eq("version", _seed.Version)).AnyAsync(ct);
+        if (!marker) return;
+        var movements = database.GetCollection<InventoryMovement>("movimientos_inventario");
+        var raw = database.GetCollection<BsonDocument>("movimientos_inventario");
+        var filter = Builders<InventoryMovement>.Filter;
+        foreach (var expected in defaults)
+        {
+            // Confirm only an exact original demo record, never arbitrary legacy
+            // entries, processing operations, or records modified after seeding.
+            var candidate = filter.Eq(x => x.Id, expected.Id) &
+                filter.Eq(x => x.ProductoId, expected.ProductoId) & filter.Eq(x => x.Tipo, expected.Tipo) &
+                filter.Eq(x => x.Cantidad, expected.Cantidad) & filter.Eq(x => x.Motivo, expected.Motivo) &
+                filter.Eq(x => x.FechaUtc, expected.FechaUtc) & filter.Exists(x => x.Status, false);
+            var existing = await movements.Find(candidate).FirstOrDefaultAsync(ct);
+            if (existing is null) continue;
+            var before = await raw.Find(Builders<BsonDocument>.Filter.Eq("_id", expected.Id)).SingleAsync(ct);
+            var auditId = "synthetic-movement-status-v1:" + expected.Id;
+            // Retain the original document before updating it. Intent and result
+            // are separate on standalone MongoDB; they do not claim a transaction.
+            await metadata.UpdateOneAsync(Builders<BsonDocument>.Filter.Eq("_id", auditId),
+                Builders<BsonDocument>.Update.SetOnInsert("isSynthetic", true)
+                    .SetOnInsert("before", before).SetOnInsert("plannedStatus", "Completed")
+                    .SetOnInsert("plannedAtUtc", DateTime.UtcNow).SetOnInsert("applied", false),
+                new UpdateOptions { IsUpsert = true }, ct);
+            var result = await movements.UpdateOneAsync(candidate,
+                Builders<InventoryMovement>.Update.Set(x => x.Status, "Completed"), cancellationToken: ct);
+            if (result.ModifiedCount == 1)
+                await metadata.UpdateOneAsync(Builders<BsonDocument>.Filter.Eq("_id", auditId),
+                    Builders<BsonDocument>.Update.Set("applied", true).Set("appliedAtUtc", DateTime.UtcNow), cancellationToken: ct);
+        }
+    }
+
+    private async Task RepairSyntheticReplenishmentAsync(IReadOnlyCollection<Product> defaults, CancellationToken ct)
+    {
+        var metadata = database.GetCollection<BsonDocument>("metadata_sistema");
+        var syntheticMarker = Builders<BsonDocument>.Filter.Eq("_id", "synthetic-seed") &
+            Builders<BsonDocument>.Filter.Eq("isSynthetic", true);
+        // Existing records are repaired only when their database already identifies this dataset as synthetic.
+        // A new database receives complete products from CreateProducts and needs no repair.
+        if (!await metadata.Find(syntheticMarker).AnyAsync(ct)) return;
+
+        var products = database.GetCollection<Product>("productos");
+        var filter = Builders<Product>.Filter;
+        foreach (var expected in defaults)
+        {
+            var identity = filter.Eq(product => product.Id, expected.Id) & filter.Eq(product => product.Sku, expected.Sku);
+            var fields = new[]
+            {
+                (Name: nameof(Product.OrderingCost), Value: expected.OrderingCost!.Value),
+                (Name: nameof(Product.AnnualHoldingCost), Value: expected.AnnualHoldingCost!.Value)
+            };
+            foreach (var field in fields)
+            {
+                var missing = filter.Eq<decimal?>(field.Name, null) | filter.Lte<decimal?>(field.Name, 0m);
+                var previous = await products.FindOneAndUpdateAsync<Product>(identity & missing,
+                    Builders<Product>.Update.Set(field.Name, field.Value),
+                    new FindOneAndUpdateOptions<Product, Product> { ReturnDocument = ReturnDocument.Before }, ct);
+                if (previous is null) continue;
+                var oldValue = field.Name == nameof(Product.OrderingCost) ? previous.OrderingCost : previous.AnnualHoldingCost;
+                var entry = new BsonDocument
+                {
+                    ["productId"] = previous.Id, ["sku"] = previous.Sku, ["field"] = field.Name,
+                    ["before"] = oldValue.HasValue ? (BsonValue)new BsonDecimal128(oldValue.Value) : BsonNull.Value,
+                    ["after"] = new BsonDecimal128(field.Value), ["appliedAtUtc"] = DateTime.UtcNow
+                };
+                await metadata.UpdateOneAsync(Builders<BsonDocument>.Filter.Eq("_id", "synthetic-replenishment-repair-v1"),
+                    Builders<BsonDocument>.Update
+                        .SetOnInsert("isSynthetic", true)
+                        .SetOnInsert("assumptions", "Valores del catálogo de demostración: S/ 25 por pedido; mantenimiento anual = máximo de 20 % del precio inicial y S/ 0,50. No son costos empresariales observados.")
+                        .Push("changes", entry), new UpdateOptions { IsUpsert = true }, ct);
+                logger.LogInformation("Costo de reposición sintético completado: {Sku}, {Field}, {Value}.", previous.Sku, field.Name, field.Value);
+            }
+        }
     }
 
     private async Task SeedWhenEmptyAsync<T>(
@@ -757,6 +848,7 @@ internal sealed class MongoDbInitializer(
             Tipo = MovementType.Entrada,
             Cantidad = product.StockActual + soldByProduct.GetValueOrDefault(product.Id),
             Motivo = "Saldo inicial sintetico",
+            Status = "Completed",
             FechaUtc = anchor.AddDays(-120).AddMinutes(index)
         }).ToList();
 
@@ -768,6 +860,7 @@ internal sealed class MongoDbInitializer(
                 Tipo = MovementType.Salida,
                 Cantidad = detail.Cantidad,
                 Motivo = $"Venta sintetica {sale.Id}",
+                Status = "Completed",
                 FechaUtc = sale.FechaUtc
             })));
 
